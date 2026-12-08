@@ -1,3 +1,4 @@
+from app.schemas.setting import ScrapeMode, ScrapeSettingOut, ScrapeSettingUpdate
 from app.schemas.tender import (
     PemenangOut,
     ScrapeRunOut,
@@ -28,4 +29,7 @@ __all__ = [
     "TokenOut",
     "UserOut",
     "Role",
+    "ScrapeMode",
+    "ScrapeSettingOut",
+    "ScrapeSettingUpdate",
 ]

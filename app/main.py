@@ -16,7 +16,7 @@ from loguru import logger
 from app.api.routes import admin, auth, stats, tenders
 from app.core.config import settings
 from app.core.logging import setup_logging
-from app.core.seed import seed_default_users
+from app.core.seed import seed_default_scrape_setting, seed_default_users
 from app.db.session import SessionLocal, init_db
 from app.scheduler.jobs import shutdown_scheduler, start_scheduler
 
@@ -29,6 +29,8 @@ async def lifespan(app: FastAPI):
     # Buat akun dummy (superadmin/manager/marketing) bila belum ada.
     with SessionLocal() as db:
         created = seed_default_users(db)
+        # Pengaturan scraping default: mode manual (tanpa job berkala).
+        seed_default_scrape_setting(db)
     if created:
         logger.info("Akun dummy dibuat: {}", ", ".join(created))
     if settings.scheduler_enabled:

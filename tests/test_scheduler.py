@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app import models  # noqa: F401  (register models on Base)
+from app.core.seed import seed_default_scrape_setting, seed_default_users
+from app.db.base import Base
+from app.db.session import get_db
+from app.main import app
+from app.models import ScrapeSetting
+from app.models.scrape_setting import SCRAPE_MODE_AUTO, SCRAPE_MODE_MANUAL
+from app.scheduler.jobs import JOB_ID, apply_setting, build_trigger
+
+engine = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+    future=True,
+)
+TestingSessionLocal = sessionmaker(
+    bind=engine, autoflush=False, autocommit=False, future=True
+)
+
+
+def _override_get_db() -> Generator:
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def client() -> Generator[TestClient, None, None]:
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_default_users(db)
+        seed_default_scrape_setting(db)
+
+    app.dependency_overrides[get_db] = _override_get_db
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+
+
+def _token(client: TestClient, username: str, password: str) -> str:
+    response = client.post(
+        "/api/auth/login", json={"username": username, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["access_token"]
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# --- Pengaturan default --------------------------------------------------
+
+
+def test_default_mode_is_manual(client: TestClient) -> None:
+    with TestingSessionLocal() as db:
+        setting = db.get(ScrapeSetting, 1)
+    assert setting is not None
+    assert setting.mode == SCRAPE_MODE_MANUAL
+    assert setting.cron == "0 */6 * * *"
+    assert setting.timezone == "Asia/Jakarta"
+
+
+# --- Validasi cron -------------------------------------------------------
+
+
+@pytest.mark.parametrize("cron", ["0 */6 * * *", "*/15 * * * *", "0 9 * * 1-5"])
+def test_build_trigger_accepts_valid_cron(cron: str) -> None:
+    assert build_trigger(cron) is not None
+
+
+@pytest.mark.parametrize("cron", ["", "bukan cron", "0 0 * *", "60 * * * *"])
+def test_build_trigger_rejects_invalid_cron(cron: str) -> None:
+    with pytest.raises(ValueError):
+        build_trigger(cron)
+
+
+# --- Penjadwalan ---------------------------------------------------------
+
+
+def _setting(mode: str) -> ScrapeSetting:
+    return ScrapeSetting(
+        id=1,
+        mode=mode,
+        cron="0 */6 * * *",
+        timezone="Asia/Jakarta",
+        tahun=2026,
+        tender=True,
+        nontender=True,
+        detail=True,
+        filter_wilayah="",
+    )
+
+
+def test_apply_setting_manual_has_no_job() -> None:
+    scheduler = BackgroundScheduler()
+    scheduler.start()
+    try:
+        apply_setting(_setting(SCRAPE_MODE_MANUAL), scheduler)
+        assert scheduler.get_job(JOB_ID) is None
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+def test_apply_setting_auto_registers_and_removes_job() -> None:
+    scheduler = BackgroundScheduler()
+    scheduler.start()
+    try:
+        setting = _setting(SCRAPE_MODE_AUTO)
+        apply_setting(setting, scheduler)
+        assert scheduler.get_job(JOB_ID) is not None
+
+        # Beralih ke manual harus melepas job.
+        setting.mode = SCRAPE_MODE_MANUAL
+        apply_setting(setting, scheduler)
+        assert scheduler.get_job(JOB_ID) is None
+    finally:
+        scheduler.shutdown(wait=False)
+
+
+# --- API pengaturan ------------------------------------------------------
+
+
+def test_settings_requires_authentication(client: TestClient) -> None:
+    assert client.get("/api/admin/scrape/settings").status_code == 401
+
+
+def test_settings_default_is_manual(client: TestClient) -> None:
+    token = _token(client, "marketing", "Marketing#123")
+    response = client.get("/api/admin/scrape/settings", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "manual"
+    assert body["next_run_at"] is None
+
+
+def test_settings_update_forbidden_for_marketing(client: TestClient) -> None:
+    token = _token(client, "marketing", "Marketing#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"mode": "auto"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 403
+
+
+def test_settings_update_by_superadmin(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"mode": "auto", "cron": "*/30 * * * *", "tahun": 2025},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "auto"
+    assert body["cron"] == "*/30 * * * *"
+    assert body["tahun"] == 2025
+    assert body["updated_by"] == "superadmin"
+
+
+def test_settings_update_invalid_cron_rejected(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"mode": "auto", "cron": "bukan cron"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 422
+
+
+def test_settings_update_unknown_wilayah_rejected(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"filter_wilayah": "kalimantan"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 422
+
+
+def test_settings_revert_to_manual(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    client.put(
+        "/api/admin/scrape/settings",
+        json={"mode": "auto", "cron": "0 */6 * * *"},
+        headers=_auth(token),
+    )
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"mode": "manual"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["mode"] == "manual"
