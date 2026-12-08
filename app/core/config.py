@@ -23,8 +23,12 @@ class Settings(BaseSettings):
     # Nilai yang didukung: "jawa" (hanya paket berlokasi di Pulau Jawa).
     filter_wilayah: str = ""
 
+    # Saklar utama scheduler. Bila False, auto-scrape tidak dijalankan walau
+    # mode di database = "auto". Scraping manual tetap bisa lewat endpoint.
     scheduler_enabled: bool = True
-    scrape_interval_hours: int = 6
+    # Nilai default saat baris pengaturan pertama kali dibuat.
+    scrape_cron: str = "0 */6 * * *"
+    scrape_timezone: str = "Asia/Jakarta"
 
     log_level: str = "INFO"
 

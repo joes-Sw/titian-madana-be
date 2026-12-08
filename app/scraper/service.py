@@ -19,10 +19,17 @@ SCRAPE_LOCK = threading.Lock()
 
 
 class ScraperService:
-    def __init__(self, db: Session, client: SpseClient | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        client: SpseClient | None = None,
+        filter_wilayah: str | None = None,
+    ) -> None:
         self.db = db
         self.client = client or SpseClient()
-        self.filter_wilayah = (settings.filter_wilayah or "").strip().lower()
+        # Parameter eksplisit (dari pengaturan user) menang atas config global.
+        value = settings.filter_wilayah if filter_wilayah is None else filter_wilayah
+        self.filter_wilayah = (value or "").strip().lower()
         if self.filter_wilayah:
             # validasi lebih awal supaya salah konfigurasi langsung ketahuan
             wilayah_filter.cocok(None, self.filter_wilayah)
