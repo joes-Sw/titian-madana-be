@@ -20,6 +20,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-detail", action="store_true")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--delay", type=float, default=None)
+    parser.add_argument(
+        "--wilayah",
+        default=None,
+        help='filter wilayah, mis. "jawa" (kosong = tanpa filter)',
+    )
     return parser
 
 
@@ -27,6 +32,9 @@ def main() -> None:
     args = build_parser().parse_args()
     setup_logging()
     init_db()
+
+    if args.wilayah is not None:
+        settings.filter_wilayah = args.wilayah
 
     db = SessionLocal()
     try:
