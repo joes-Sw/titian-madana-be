@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     scrape_nontender: bool = True
     scrape_detail: bool = True
 
+    # Filter wilayah hasil scraping. Kosong = tanpa filter.
+    # Nilai yang didukung: "jawa" (hanya paket berlokasi di Pulau Jawa).
+    filter_wilayah: str = ""
+
     scheduler_enabled: bool = True
     scrape_interval_hours: int = 6
 

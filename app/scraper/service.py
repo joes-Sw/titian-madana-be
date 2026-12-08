@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.models import Pemenang, ScrapeRun, SppjKontrak, Tender
 from app.scraper import endpoints as ep
 from app.scraper import parser
+from app.scraper import wilayah as wilayah_filter
 from app.scraper.client import SpseClient
 
 SCRAPE_LOCK = threading.Lock()
@@ -21,6 +22,10 @@ class ScraperService:
     def __init__(self, db: Session, client: SpseClient | None = None) -> None:
         self.db = db
         self.client = client or SpseClient()
+        self.filter_wilayah = (settings.filter_wilayah or "").strip().lower()
+        if self.filter_wilayah:
+            # validasi lebih awal supaya salah konfigurasi langsung ketahuan
+            wilayah_filter.cocok(None, self.filter_wilayah)
 
     def _upsert_tender(self, data: dict[str, Any]) -> tuple[Tender, bool]:
         tender = self.db.get(Tender, data["id"])
@@ -66,17 +71,34 @@ class ScraperService:
             for item in parser.parse_sppj(html):
                 self.db.add(SppjKontrak(tender_id=tender.id, **item))
 
-    def _enrich(self, tender: Tender, jenis: str) -> None:
+    def _detail_page(self, tender_id: str, jenis: str) -> tuple[str, str | None]:
+        """Ambil halaman detail paket; kembalikan (path, html)."""
         if jenis == "tender":
-            detail_path = ep.pengumumanlelang(tender.id)
+            detail_path = ep.pengumumanlelang(tender_id)
+            referer = ep.LELANG_LIST
+        else:
+            detail_path = ep.pengumumanpl(tender_id)
+            referer = ep.NONTENDER_LIST
+        return detail_path, self.client.html(detail_path, referer)
+
+    def _enrich(
+        self,
+        tender: Tender,
+        jenis: str,
+        detail: tuple[str, str | None] | None = None,
+    ) -> None:
+        if jenis == "tender":
             jadwal_path = ep.jadwal_tender(tender.id)
             referer = ep.LELANG_LIST
         else:
-            detail_path = ep.pengumumanpl(tender.id)
             jadwal_path = ep.jadwal_nontender(tender.id)
             referer = ep.NONTENDER_LIST
 
-        html = self.client.html(detail_path, referer)
+        if detail is None:
+            detail_path, html = self._detail_page(tender.id, jenis)
+        else:
+            detail_path, html = detail
+
         if html:
             self._apply(tender, parser.parse_detail(html))
         tender.url = f"{settings.base_url}{detail_path}"
@@ -109,14 +131,34 @@ class ScraperService:
             row_parser = parser.parse_list_row_nontender
 
         count = 0
+        skipped = 0
         for row in self.client.iter_list(dt_path, tahun, list_path):
             if limit is not None and count >= limit:
                 break
             try:
                 base = row_parser(row)
+                detail_page: tuple[str, str | None] | None = None
+
+                if self.filter_wilayah:
+                    if not detail:
+                        raise RuntimeError(
+                            "filter_wilayah membutuhkan pengambilan detail "
+                            "(scrape_detail=False tidak didukung)"
+                        )
+                    detail_page = self._detail_page(base["id"], jenis)
+                    html = detail_page[1]
+                    lokasi = parser.parse_detail(html).get("lokasi") if html else None
+                    if not wilayah_filter.cocok(lokasi, self.filter_wilayah):
+                        skipped += 1
+                        logger.info(
+                            f"lewati (di luar {self.filter_wilayah}): {jenis} "
+                            f"{base['id']} | {lokasi}"
+                        )
+                        continue
+
                 tender, is_new = self._upsert_tender(base)
                 if detail:
-                    self._enrich(tender, jenis)
+                    self._enrich(tender, jenis, detail_page)
                 self.db.commit()
 
                 count += 1
@@ -131,6 +173,12 @@ class ScraperService:
             if count and count % 10 == 0:
                 self.db.add(run)
                 self.db.commit()
+
+        if self.filter_wilayah:
+            logger.info(
+                f"{jenis}: {skipped} paket dilewati karena di luar "
+                f"wilayah={self.filter_wilayah}"
+            )
 
     def scrape(
         self,

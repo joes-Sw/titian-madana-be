@@ -32,6 +32,7 @@ from app.db.session import SessionLocal, init_db  # noqa: E402
 from app.models import ScrapeRun  # noqa: E402
 from app.scraper import endpoints as ep  # noqa: E402
 from app.scraper import parser  # noqa: E402
+from app.scraper import wilayah as wilayah_filter  # noqa: E402
 from app.scraper.client import SpseClient  # noqa: E402
 from app.scraper.service import ScraperService  # noqa: E402
 
@@ -71,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delay", type=float, default=0.7, help="jeda antar request (detik)")
     p.add_argument("--page-size", type=int, default=100)
     p.add_argument("--limit-scan", type=int, default=None, help="batasi jumlah paket yang dipindai (uji coba)")
+    p.add_argument(
+        "--wilayah",
+        default=None,
+        help='filter wilayah, mis. "jawa" (kosong = tanpa filter)',
+    )
     p.add_argument("--dry-run", action="store_true", help="jangan simpan ke database")
     return p
 
@@ -85,6 +91,11 @@ def main() -> None:
     setup_logging()
     init_db()
 
+    if args.wilayah is not None:
+        settings.filter_wilayah = args.wilayah
+
+    wilayah = (args.wilayah or settings.filter_wilayah or "").strip().lower()
+
     jenis_list = ["tender", "nontender"] if args.jenis == "semua" else [args.jenis]
     client = SpseClient(delay=args.delay)
 
@@ -96,7 +107,8 @@ def main() -> None:
     )
 
     scanned = 0
-    matched: list[tuple[str, dict, str, bool]] = []
+    dilewati = 0
+    matched: list[tuple[str, dict, str, bool, str | None]] = []
     unknown: list[tuple[str, str, str | None]] = []
     seen: set[str] = set()
     run: ScrapeRun | None = None
@@ -115,6 +127,22 @@ def main() -> None:
                 seen.add(tender_id)
                 scanned += 1
 
+                # Filter wilayah: butuh halaman detail (lokasi hanya ada di sana).
+                detail_html: str | None = None
+                if wilayah:
+                    detail_html = client.html(detail_fn(tender_id), list_path)
+                    lokasi = (
+                        parser.parse_detail(detail_html).get("lokasi")
+                        if detail_html
+                        else None
+                    )
+                    if not wilayah_filter.cocok(lokasi, wilayah):
+                        dilewati += 1
+                        logger.info(
+                            f"[LUAR {wilayah.upper()}] {jenis} {tender_id} | {lokasi}"
+                        )
+                        continue
+
                 html = client.html(jadwal_fn(tender_id), list_path)
                 tahapan, flat = parser.parse_jadwal(html) if html else ([], {})
                 mulai = flat.get("tgl_mulai_pengumuman")
@@ -123,13 +151,15 @@ def main() -> None:
                 if mulai is None:
                     # Sebagian paket tidak menampilkan tahap pengumuman pada
                     # halaman jadwal; pakai tanggal pembuatan sebagai perkiraan.
-                    dibuat = created_date(client.html(detail_fn(tender_id), list_path))
+                    if detail_html is None:
+                        detail_html = client.html(detail_fn(tender_id), list_path)
+                    dibuat = created_date(detail_html)
                     if dibuat is None:
                         unknown.append((jenis, tender_id, base.get("judul")))
                         logger.warning(f"[{jenis}] {tender_id}: tanggal tidak terbaca")
                     elif dari <= dibuat.date() <= sampai:
                         sumber = "tanggal_pembuatan"
-                        matched.append((jenis, base, sumber, False))
+                        matched.append((jenis, base, sumber, False, detail_html))
                         logger.info(
                             f"[COCOK-PERKIRAAN] {jenis} {tender_id} | {dibuat:%Y-%m-%d} | "
                             f"{(base.get('judul') or '')[:60]}"
@@ -137,7 +167,7 @@ def main() -> None:
                     else:
                         logger.info(f"[{jenis}] {tender_id}: di luar rentang (dibuat {dibuat:%Y-%m-%d})")
                 elif dari <= mulai.date() <= sampai:
-                    matched.append((jenis, base, sumber, True))
+                    matched.append((jenis, base, sumber, True, detail_html))
                     logger.info(
                         f"[COCOK] {jenis} {tender_id} | {mulai:%Y-%m-%d} | "
                         f"{(base.get('judul') or '')[:70]}"
@@ -146,11 +176,11 @@ def main() -> None:
                 if scanned % 25 == 0:
                     logger.info(
                         f"progress: {scanned} paket dipindai, {len(matched)} cocok, "
-                        f"{len(unknown)} tanpa tanggal"
+                        f"{len(unknown)} tanpa tanggal, {dilewati} di luar wilayah"
                     )
 
         print(f"\nSelesai memindai {scanned} paket; {len(matched)} masuk rentang, "
-              f"{len(unknown)} tanpa tanggal.")
+              f"{len(unknown)} tanpa tanggal, {dilewati} di luar wilayah.")
 
         if args.dry_run:
             print("DRY RUN: tidak ada yang disimpan (database tidak disentuh).")
@@ -166,10 +196,13 @@ def main() -> None:
         db.commit()
         db.refresh(run)
 
-        for jenis, base, sumber, pasti in matched:
+        for jenis, base, sumber, pasti, detail_html in matched:
             try:
                 tender, is_new = service._upsert_tender(base)
-                service._enrich(tender, jenis)
+                detail = None
+                if detail_html is not None:
+                    detail = (JENIS_CONFIG[jenis][4](base["id"]), detail_html)
+                service._enrich(tender, jenis, detail)
                 db.commit()
                 run.records_found += 1
                 if is_new:
@@ -207,12 +240,14 @@ def main() -> None:
     print(f"jenis          : {','.join(jenis_list)}")
     print(f"dipindai       : {scanned}")
     print(f"cocok          : {len(matched)}")
+    if wilayah:
+        print(f"di luar wilayah: {dilewati} (wilayah={wilayah}, tidak disimpan)")
     print(f"records_found  : {run.records_found}")
     print(f"records_new    : {run.records_new}")
     print(f"records_updated: {run.records_updated}")
     if matched:
         print(f"\ncocok ({len(matched)}):")
-        for jenis, base, sumber, pasti in matched:
+        for jenis, base, sumber, pasti, _detail in matched:
             tanda = "" if pasti else " [PERKIRAAN]"
             print(f"  - [{jenis}] {base['id']} {sumber}{tanda} | {(base.get('judul') or '')[:62]}")
     if unknown:
