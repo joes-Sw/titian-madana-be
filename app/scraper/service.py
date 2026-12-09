@@ -51,7 +51,39 @@ class ScraperService:
             if hasattr(obj, key):
                 setattr(obj, key, value)
 
-    def _enrich_pemenang(self, tender: Tender, jenis: str) -> None:
+    def _fetch_pemenang(
+        self, tender_id: str, jenis: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Ambil data pemenang & kontrak (fase jaringan, tanpa menulis DB)."""
+        if jenis == "tender":
+            pemenang_path = ep.pemenang(tender_id)
+            kontrak_path = ep.pemenang_berkontrak(tender_id)
+            referer = ep.LELANG_LIST
+        else:
+            pemenang_path = ep.pemenang_nontender(tender_id)
+            kontrak_path = ep.pemenang_berkontrak_nontender(tender_id)
+            referer = ep.NONTENDER_LIST
+
+        pemenang_rows: list[dict[str, Any]] = []
+        sppj_rows: list[dict[str, Any]] = []
+
+        html = self.client.html(pemenang_path, referer)
+        if html:
+            pemenang_rows = list(parser.parse_pemenang(html))
+
+        html = self.client.html(kontrak_path, referer)
+        if html:
+            sppj_rows = list(parser.parse_sppj(html))
+
+        return pemenang_rows, sppj_rows
+
+    def _write_pemenang(
+        self,
+        tender: Tender,
+        pemenang_rows: list[dict[str, Any]],
+        sppj_rows: list[dict[str, Any]],
+    ) -> None:
+        """Terapkan hasil jaringan ke DB (fase tulis, tanpa I/O jaringan)."""
         self.db.execute(
             delete(Pemenang).where(Pemenang.tender_id == tender.id)
         )
@@ -59,24 +91,11 @@ class ScraperService:
             delete(SppjKontrak).where(SppjKontrak.tender_id == tender.id)
         )
 
-        if jenis == "tender":
-            pemenang_path = ep.pemenang(tender.id)
-            kontrak_path = ep.pemenang_berkontrak(tender.id)
-            referer = ep.LELANG_LIST
-        else:
-            pemenang_path = ep.pemenang_nontender(tender.id)
-            kontrak_path = ep.pemenang_berkontrak_nontender(tender.id)
-            referer = ep.NONTENDER_LIST
+        for item in pemenang_rows:
+            self.db.add(Pemenang(tender_id=tender.id, **item))
 
-        html = self.client.html(pemenang_path, referer)
-        if html:
-            for item in parser.parse_pemenang(html):
-                self.db.add(Pemenang(tender_id=tender.id, **item))
-
-        html = self.client.html(kontrak_path, referer)
-        if html:
-            for item in parser.parse_sppj(html):
-                self.db.add(SppjKontrak(tender_id=tender.id, **item))
+        for item in sppj_rows:
+            self.db.add(SppjKontrak(tender_id=tender.id, **item))
 
     def _detail_page(self, tender_id: str, jenis: str) -> tuple[str, str | None]:
         """Ambil halaman detail paket; kembalikan (path, html)."""
@@ -101,16 +120,24 @@ class ScraperService:
             jadwal_path = ep.jadwal_nontender(tender.id)
             referer = ep.NONTENDER_LIST
 
+        # ===== FASE 1: JARINGAN =====
+        # Semua request HTTP diselesaikan lebih dulu supaya transaksi tulis
+        # tidak ditahan lama. Request bisa butuh sampai 60 detik per panggilan
+        # (ditambah retry); bila transaksi tulis ikut menunggu, proses lain
+        # yang membaca DB akan kena "database is locked".
         if detail is None:
             detail_path, html = self._detail_page(tender.id, jenis)
         else:
             detail_path, html = detail
 
+        jadwal_html = self.client.html(jadwal_path, referer)
+        pemenang_rows, sppj_rows = self._fetch_pemenang(tender.id, jenis)
+
+        # ===== FASE 2: TULIS (cepat, tanpa I/O jaringan) =====
         if html:
             self._apply(tender, parser.parse_detail(html))
         tender.url = f"{settings.base_url}{detail_path}"
 
-        jadwal_html = self.client.html(jadwal_path, referer)
         if jadwal_html:
             tahapan, flat = parser.parse_jadwal(jadwal_html)
             self._apply(tender, flat)
@@ -118,7 +145,7 @@ class ScraperService:
 
         # Paket tender maupun nontender punya halaman pemenang sendiri
         # (/evaluasi/... dan /evaluasinontender/...).
-        self._enrich_pemenang(tender, jenis)
+        self._write_pemenang(tender, pemenang_rows, sppj_rows)
 
     def _scrape_list(
         self,
