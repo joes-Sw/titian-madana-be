@@ -8,6 +8,8 @@ venv/
 # Env & DB
 .env
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
 
 # Logs
