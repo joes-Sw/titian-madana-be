@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.models._types import SafeNumeric
 
 
 class SppjKontrak(Base):
@@ -16,9 +17,9 @@ class SppjKontrak(Base):
     nama_penyedia: Mapped[str | None] = mapped_column(Text)
     alamat: Mapped[str | None] = mapped_column(Text)
     npwp: Mapped[str | None] = mapped_column(String(64))
-    nilai_kontrak: Mapped[float | None] = mapped_column(Numeric(20, 2))
-    nilai_pdn: Mapped[float | None] = mapped_column(Numeric(20, 2))
-    nilai_umk: Mapped[float | None] = mapped_column(Numeric(20, 2))
+    nilai_kontrak: Mapped[float | None] = mapped_column(SafeNumeric(20, 2))
+    nilai_pdn: Mapped[float | None] = mapped_column(SafeNumeric(20, 2))
+    nilai_umk: Mapped[float | None] = mapped_column(SafeNumeric(20, 2))
     status_kontrak: Mapped[str | None] = mapped_column(Text)
 
     tender: Mapped[Tender] = relationship(back_populates="sppj")
