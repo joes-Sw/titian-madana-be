@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, func
+from sqlalchemy import Boolean, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models._types import SafeDateTime
 
 
 class User(Base):
@@ -31,4 +32,6 @@ class User(Base):
     full_name: Mapped[str | None] = mapped_column(String(128))
     # Bila False, login ditolak walau kredensial benar.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        SafeDateTime, server_default=func.now()
+    )

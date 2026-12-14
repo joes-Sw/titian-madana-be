@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app.core.coerce import to_datetime_or_none, to_float_or_none
+
+# Database lama (mis. hasil import Excel) bisa menyimpan ID/angka sebagai
+# numerik. ``coerce_numbers_to_str`` membuat kolom teks tetap lolos validasi
+# alih-alih memicu HTTP 500.
+_TOLERANT = ConfigDict(from_attributes=True, coerce_numbers_to_str=True)
 
 
 class PemenangOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = _TOLERANT
 
     id: int
     nama_penyedia: str | None = None
@@ -16,9 +24,16 @@ class PemenangOut(BaseModel):
     harga_terkoreksi: float | None = None
     harga_negosiasi: float | None = None
 
+    @field_validator(
+        "harga_penawaran", "harga_terkoreksi", "harga_negosiasi", mode="before"
+    )
+    @classmethod
+    def _coerce_harga(cls, value: Any) -> float | None:
+        return to_float_or_none(value)
+
 
 class SppjOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = _TOLERANT
 
     id: int
     nama_penyedia: str | None = None
@@ -29,9 +44,14 @@ class SppjOut(BaseModel):
     nilai_umk: float | None = None
     status_kontrak: str | None = None
 
+    @field_validator("nilai_kontrak", "nilai_pdn", "nilai_umk", mode="before")
+    @classmethod
+    def _coerce_nilai(cls, value: Any) -> float | None:
+        return to_float_or_none(value)
+
 
 class TenderOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = _TOLERANT
 
     id: str
     jenis_paket: str | None = None
@@ -60,6 +80,25 @@ class TenderOut(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
+    @field_validator("nilai_pagu", "nilai_hps", mode="before")
+    @classmethod
+    def _coerce_nilai(cls, value: Any) -> float | None:
+        return to_float_or_none(value)
+
+    @field_validator(
+        "tgl_pembuatan",
+        "tgl_mulai_pengumuman",
+        "tgl_selesai_pengumuman",
+        "tgl_mulai_sanggah",
+        "tgl_selesai_sanggah",
+        "created_at",
+        "updated_at",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_tanggal(cls, value: Any) -> datetime | None:
+        return to_datetime_or_none(value)
+
 
 class TenderDetailOut(TenderOut):
     pemenang: list[PemenangOut] = []
@@ -74,7 +113,7 @@ class TenderListOut(BaseModel):
 
 
 class ScrapeRunOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = _TOLERANT
 
     id: int
     started_at: datetime | None = None
@@ -86,6 +125,17 @@ class ScrapeRunOut(BaseModel):
     records_new: int = 0
     records_updated: int = 0
     error: str | None = None
+
+    @field_validator("started_at", "finished_at", mode="before")
+    @classmethod
+    def _coerce_tanggal(cls, value: Any) -> datetime | None:
+        return to_datetime_or_none(value)
+
+    @field_validator("records_found", "records_new", "records_updated", mode="before")
+    @classmethod
+    def _coerce_angka(cls, value: Any) -> int:
+        angka = to_float_or_none(value)
+        return int(angka) if angka is not None else 0
 
 
 class StatsOut(BaseModel):

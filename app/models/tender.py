@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.models._types import SafeDateTime, SafeNumeric
 
 
 class Tender(Base):
@@ -25,23 +26,23 @@ class Tender(Base):
     sumber_dana: Mapped[str | None] = mapped_column(Text)
     jenis_kontrak: Mapped[str | None] = mapped_column(Text)
     lokasi: Mapped[str | None] = mapped_column(Text)
-    nilai_pagu: Mapped[float | None] = mapped_column(Numeric(20, 2))
-    nilai_hps: Mapped[float | None] = mapped_column(Numeric(20, 2))
+    nilai_pagu: Mapped[float | None] = mapped_column(SafeNumeric(20, 2))
+    nilai_hps: Mapped[float | None] = mapped_column(SafeNumeric(20, 2))
     status_tahap: Mapped[str | None] = mapped_column(Text, index=True)
     versi_spse: Mapped[str | None] = mapped_column(String(16))
 
-    tgl_pembuatan: Mapped[datetime | None] = mapped_column(DateTime)
-    tgl_mulai_pengumuman: Mapped[datetime | None] = mapped_column(DateTime)
-    tgl_selesai_pengumuman: Mapped[datetime | None] = mapped_column(DateTime)
-    tgl_mulai_sanggah: Mapped[datetime | None] = mapped_column(DateTime)
-    tgl_selesai_sanggah: Mapped[datetime | None] = mapped_column(DateTime)
+    tgl_pembuatan: Mapped[datetime | None] = mapped_column(SafeDateTime)
+    tgl_mulai_pengumuman: Mapped[datetime | None] = mapped_column(SafeDateTime)
+    tgl_selesai_pengumuman: Mapped[datetime | None] = mapped_column(SafeDateTime)
+    tgl_mulai_sanggah: Mapped[datetime | None] = mapped_column(SafeDateTime)
+    tgl_selesai_sanggah: Mapped[datetime | None] = mapped_column(SafeDateTime)
 
     raw_jadwal: Mapped[str | None] = mapped_column(Text)
     url: Mapped[str | None] = mapped_column(Text)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(SafeDateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), onupdate=func.now()
+        SafeDateTime, server_default=func.now(), onupdate=func.now()
     )
 
     pemenang: Mapped[list[Pemenang]] = relationship(
