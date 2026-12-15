@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from loguru import logger
@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.models import Pemenang, ScrapeRun, SppjKontrak, Tender
 from app.scraper import endpoints as ep
 from app.scraper import parser
+from app.scraper import rentang as rentang_tanggal
 from app.scraper import wilayah as wilayah_filter
 from app.scraper.client import SpseClient
 
@@ -24,6 +25,8 @@ class ScraperService:
         db: Session,
         client: SpseClient | None = None,
         filter_wilayah: str | None = None,
+        tanggal_awal: str | date | datetime | None = None,
+        tanggal_akhir: str | date | datetime | None = None,
     ) -> None:
         self.db = db
         self.client = client or SpseClient()
@@ -31,6 +34,10 @@ class ScraperService:
         value = settings.filter_wilayah if filter_wilayah is None else filter_wilayah
         # Validasi + bentuk baku: "jawa", provinsi, atau kabupaten/kota Jawa.
         self.filter_wilayah = wilayah_filter.kanonik(value)
+        # Rentang tanggal paket (inklusif); None berarti tanpa batas.
+        self.tanggal_awal, self.tanggal_akhir = rentang_tanggal.validasi_rentang(
+            tanggal_awal, tanggal_akhir
+        )
 
     def _upsert_tender(self, data: dict[str, Any]) -> tuple[Tender, bool]:
         tender = self.db.get(Tender, data["id"])
@@ -110,6 +117,7 @@ class ScraperService:
         tender: Tender,
         jenis: str,
         detail: tuple[str, str | None] | None = None,
+        jadwal_html: str | None = None,
     ) -> None:
         if jenis == "tender":
             jadwal_path = ep.jadwal_tender(tender.id)
@@ -128,7 +136,9 @@ class ScraperService:
         else:
             detail_path, html = detail
 
-        jadwal_html = self.client.html(jadwal_path, referer)
+        # Halaman jadwal mungkin sudah diambil saat memfilter rentang tanggal.
+        if jadwal_html is None:
+            jadwal_html = self.client.html(jadwal_path, referer)
         pemenang_rows, sppj_rows = self._fetch_pemenang(tender.id, jenis)
 
         # ===== FASE 2: TULIS (cepat, tanpa I/O jaringan) =====
@@ -157,19 +167,34 @@ class ScraperService:
             dt_path = ep.DT_LELANG
             list_path = ep.LELANG_LIST
             row_parser = parser.parse_list_row_tender
+            jadwal_fn = ep.jadwal_tender
         else:
             dt_path = ep.DT_PL
             list_path = ep.NONTENDER_LIST
             row_parser = parser.parse_list_row_nontender
+            jadwal_fn = ep.jadwal_nontender
+
+        ada_rentang = (
+            self.tanggal_awal is not None or self.tanggal_akhir is not None
+        )
+        if ada_rentang and not detail:
+            # Tanggal hanya ada di halaman jadwal/detail, dan agar data yang
+            # tersimpan memuat tanggal tersebut.
+            raise RuntimeError(
+                "filter tanggal membutuhkan pengambilan detail "
+                "(scrape_detail=False tidak didukung)"
+            )
 
         count = 0
         skipped = 0
+        skipped_tanggal = 0
         for row in self.client.iter_list(dt_path, tahun, list_path):
             if limit is not None and count >= limit:
                 break
             try:
                 base = row_parser(row)
                 detail_page: tuple[str, str | None] | None = None
+                jadwal_html: str | None = None
 
                 if self.filter_wilayah:
                     if not detail:
@@ -188,9 +213,37 @@ class ScraperService:
                         )
                         continue
 
+                if ada_rentang:
+                    jadwal_html = self.client.html(jadwal_fn(base["id"]), list_path)
+                    _, flat = (
+                        parser.parse_jadwal(jadwal_html)
+                        if jadwal_html
+                        else ([], {})
+                    )
+                    tanggal_paket = flat.get("tgl_mulai_pengumuman")
+                    if tanggal_paket is None:
+                        # Sebagian paket tidak menampilkan tahap pengumuman;
+                        # pakai "Tanggal Pembuatan" sebagai perkiraan.
+                        if detail_page is None:
+                            detail_page = self._detail_page(base["id"], jenis)
+                        html = detail_page[1]
+                        if html:
+                            tanggal_paket = parser.parse_detail(html).get(
+                                "tgl_pembuatan"
+                            )
+                    if not rentang_tanggal.dalam_rentang(
+                        tanggal_paket, self.tanggal_awal, self.tanggal_akhir
+                    ):
+                        skipped_tanggal += 1
+                        logger.info(
+                            f"lewati (di luar rentang tanggal): {jenis} "
+                            f"{base['id']} | {tanggal_paket}"
+                        )
+                        continue
+
                 tender, is_new = self._upsert_tender(base)
                 if detail:
-                    self._enrich(tender, jenis, detail_page)
+                    self._enrich(tender, jenis, detail_page, jadwal_html)
                 self.db.commit()
 
                 count += 1
@@ -210,6 +263,12 @@ class ScraperService:
             logger.info(
                 f"{jenis}: {skipped} paket dilewati karena di luar "
                 f"wilayah={self.filter_wilayah}"
+            )
+        if ada_rentang:
+            logger.info(
+                f"{jenis}: {skipped_tanggal} paket dilewati karena di luar "
+                f"rentang {self.tanggal_awal or '-'} .. "
+                f"{self.tanggal_akhir or '-'}"
             )
 
     def scrape(

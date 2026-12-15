@@ -33,7 +33,9 @@ restart**. Perubahan lewat API langsung diterapkan tanpa restart.
   "nontender": true,
   "detail": true,
   "limit": null,
-  "filter_wilayah": ""
+  "filter_wilayah": "",
+  "tanggal_awal": null,
+  "tanggal_akhir": null
 }
 ```
 
@@ -42,12 +44,55 @@ restart**. Perubahan lewat API langsung diterapkan tanpa restart.
 - `timezone` : zona waktu, default `Asia/Jakarta`
 - `tahun` : tahun anggaran yang di-scrape
 - `tender` / `nontender` : jenis paket yang diambil
-- `detail` : ambil halaman detail tiap paket (diperlukan bila `filter_wilayah` diisi)
+- `detail` : ambil halaman detail tiap paket (diperlukan bila `filter_wilayah`
+  atau rentang tanggal diisi)
 - `limit` : batasi jumlah paket (`null` = tanpa batas)
 - `filter_wilayah` : `""` (semua), `jawa` (seluruh Pulau Jawa),
   nama provinsi (mis. `jawa barat`, `jabar`, `diy`), atau nama kabupaten/kota
   (mis. `bandung`, `kota bandung`, `kabupaten bandung`). Nilai di luar 6
   provinsi Pulau Jawa ditolak `HTTP 422`.
+- `tanggal_awal` / `tanggal_akhir` : rentang tanggal paket berformat
+  `YYYY-MM-DD`, **inklusif**. `null` = tanpa batas. Dasar tanggal adalah
+  **tanggal mulai pengumuman** paket; bila tidak tersedia, dipakai
+  **tanggal pembuatan**. Nilai `tanggal_akhir` yang lebih awal daripada
+  `tanggal_awal` ditolak `HTTP 422`.
+
+### Filter rentang tanggal
+
+Contoh: hanya mengambil paket dengan tanggal pengumuman **10 November 2026
+sampai 25 Desember 2026**.
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"tanggal_awal": "2026-11-10", "tanggal_akhir": "2026-12-25"}'
+```
+
+Atau langsung pada scrape manual:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/admin/scrape?tanggal_awal=2026-11-10&tanggal_akhir=2026-12-25" \
+  -H "Authorization: Bearer <TOKEN>"
+```
+
+Catatan:
+
+- `tahun` harus mencakup tahun paket yang dicari (default `2026`).
+- Scraper tetap memindai seluruh daftar paket pada tahun tersebut, lalu
+  melewati paket yang tanggalnya di luar rentang. Karena itu prosesnya lebih
+  lambat daripada scrape biasa.
+- Paket yang tanggal pengumuman maupun tanggal pembuatannya tidak terbaca
+  akan dilewati (tidak disimpan) agar tidak salah masuk rentang.
+- `detail=true` wajib untuk filter tanggal.
+- Untuk kembali mengambil semua tanggal, kirim `null`:
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"tanggal_awal": null, "tanggal_akhir": null}'
+```
 
 ### Tingkat filter wilayah
 
@@ -150,8 +195,17 @@ curl -X POST "http://127.0.0.1:8000/api/admin/scrape?tahun=2026&limit=10" \
 - Saklar utama `SCHEDULER_ENABLED` (env) dapat mematikan auto-scrape
   sepenuhnya; scraping manual tetap berjalan.
 - Cron divalidasi saat disimpan; ekspresi tidak valid ditolak `HTTP 422`.
-- Filter wilayah hanya memengaruhi **hasil scrape baru**; data non-Jawa yang
-  sudah tersimpan tidak ikut terhapus.
+- Filter wilayah dan rentang tanggal hanya memengaruhi **hasil scrape baru**;
+  data di luar filter yang sudah tersimpan tidak ikut terhapus.
+- Nilai `tanggal_awal`/`tanggal_akhir` yang tersimpan juga dipakai oleh
+  **auto-scrape**. Kosongkan (`null`) bila ingin kembali mengambil semua
+  tanggal.
+- Scrape lewat CLI juga mendukung rentang tanggal:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m scripts.scrape --tahun 2026 `
+      --dari 2026-11-10 --sampai 2026-12-25
+  ```
 
 ## Troubleshooting: `500 database is locked`
 

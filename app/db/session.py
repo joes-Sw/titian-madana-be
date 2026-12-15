@@ -9,7 +9,8 @@ scraper memegang kunci tulis.
 
 from collections.abc import Generator
 
-from sqlalchemy import Engine, event, create_engine
+from loguru import logger
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
@@ -64,8 +65,49 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+# Kolom yang ditambahkan setelah tabelnya sudah terlanjur dibuat. Perubahan
+# model saja tidak cukup: ``create_all`` tidak mengubah tabel lama, sehingga
+# database yang sudah ada (mis. volume Postgres rekan tim) akan error
+# "column does not exist". Daftar ini dipakai untuk ALTER TABLE otomatis.
+_KOLOM_TAMBAHAN: dict[str, dict[str, str]] = {
+    "scrape_settings": {
+        "tanggal_awal": "DATE",
+        "tanggal_akhir": "DATE",
+    },
+}
+
+
+def ensure_schema(target: Engine | None = None) -> list[str]:
+    """Tambahkan kolom baru yang belum ada pada tabel lama.
+
+    Aman dipanggil berulang kali dan berlaku untuk SQLite maupun PostgreSQL.
+    Mengembalikan daftar ``tabel.kolom`` yang baru ditambahkan.
+    """
+    engine_ = target if target is not None else engine
+    inspector = inspect(engine_)
+    tables = set(inspector.get_table_names())
+    added: list[str] = []
+
+    for table, columns in _KOLOM_TAMBAHAN.items():
+        if table not in tables:
+            continue
+        existing = {col["name"] for col in inspector.get_columns(table)}
+        for name, sql_type in columns.items():
+            if name in existing:
+                continue
+            with engine_.begin() as conn:
+                conn.execute(
+                    text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+                )
+            added.append(f"{table}.{name}")
+            logger.info(f"kolom baru ditambahkan: {table}.{name}")
+
+    return added
+
+
 def init_db() -> None:
     from app.db.base import Base
     from app import models  # noqa: F401  (register models on Base)
 
     Base.metadata.create_all(bind=engine)
+    ensure_schema()

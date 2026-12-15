@@ -68,7 +68,12 @@ def run_scrape_job() -> None:
         if setting is None or setting.mode != SCRAPE_MODE_AUTO:
             logger.info("scrape job dilewati: mode bukan auto")
             return
-        ScraperService(db, filter_wilayah=setting.filter_wilayah).scrape(
+        ScraperService(
+            db,
+            filter_wilayah=setting.filter_wilayah,
+            tanggal_awal=setting.tanggal_awal,
+            tanggal_akhir=setting.tanggal_akhir,
+        ).scrape(
             tahun=setting.tahun,
             tender=setting.tender,
             nontender=setting.nontender,

@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.config import settings  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.session import SessionLocal, init_db  # noqa: E402
+from app.scraper import rentang as rentang_tanggal  # noqa: E402
 from app.scraper.service import ScraperService  # noqa: E402
 
 
@@ -28,6 +29,20 @@ def build_parser() -> argparse.ArgumentParser:
             'atau kabupaten/kota (mis. "kota bandung"); kosong = tanpa filter'
         ),
     )
+    parser.add_argument(
+        "--dari",
+        "--tanggal-awal",
+        dest="dari",
+        default=None,
+        help="tanggal awal rentang paket (YYYY-MM-DD), inklusif",
+    )
+    parser.add_argument(
+        "--sampai",
+        "--tanggal-akhir",
+        dest="sampai",
+        default=None,
+        help="tanggal akhir rentang paket (YYYY-MM-DD), inklusif",
+    )
     return parser
 
 
@@ -39,9 +54,20 @@ def main() -> None:
     if args.wilayah is not None:
         settings.filter_wilayah = args.wilayah
 
+    try:
+        tanggal_awal, tanggal_akhir = rentang_tanggal.validasi_rentang(
+            args.dari, args.sampai
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     db = SessionLocal()
     try:
-        service = ScraperService(db)
+        service = ScraperService(
+            db,
+            tanggal_awal=tanggal_awal,
+            tanggal_akhir=tanggal_akhir,
+        )
         if args.delay is not None:
             service.client.delay = args.delay
         run = service.scrape(
@@ -55,6 +81,11 @@ def main() -> None:
         print(f"status        : {run.status}")
         print(f"tahun         : {run.tahun}")
         print(f"scope         : {run.jenis_paket}")
+        if service.tanggal_awal is not None or service.tanggal_akhir is not None:
+            print(
+                "rentang       : "
+                f"{service.tanggal_awal or '-'} .. {service.tanggal_akhir or '-'}"
+            )
         print(f"records_found : {run.records_found}")
         print(f"records_new   : {run.records_new}")
         print(f"records_updated: {run.records_updated}")
