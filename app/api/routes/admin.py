@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +23,7 @@ from app.scheduler.jobs import (
     scheduler_running,
 )
 from app.schemas import ScrapeRunOut, ScrapeSettingOut, ScrapeSettingUpdate
+from app.scraper import rentang as rentang_tanggal
 from app.scraper import wilayah as wilayah_filter
 from app.scraper.service import SCRAPE_LOCK, ScraperService
 
@@ -60,6 +63,8 @@ def _serialize(setting: ScrapeSetting) -> ScrapeSettingOut:
         detail=setting.detail,
         limit=setting.limit,
         filter_wilayah=setting.filter_wilayah,
+        tanggal_awal=setting.tanggal_awal,
+        tanggal_akhir=setting.tanggal_akhir,
         updated_at=setting.updated_at,
         updated_by=setting.updated_by,
         next_run_at=next_run_at(),
@@ -95,6 +100,20 @@ def trigger_scrape(
             "Default dari pengaturan user."
         ),
     ),
+    tanggal_awal: date | None = Query(
+        default=None,
+        description=(
+            "Tanggal awal rentang paket (YYYY-MM-DD), inklusif. "
+            "Default dari pengaturan user; null = tanpa batas."
+        ),
+    ),
+    tanggal_akhir: date | None = Query(
+        default=None,
+        description=(
+            "Tanggal akhir rentang paket (YYYY-MM-DD), inklusif. "
+            "Default dari pengaturan user; null = tanpa batas."
+        ),
+    ),
 ) -> ScrapeRun:
     """Trigger scraping SPSE secara manual.
 
@@ -102,6 +121,9 @@ def trigger_scrape(
     tersimpan (lihat ``GET/PUT /api/admin/scrape/settings``). Hanya dapat
     diakses role **superadmin** dan **manager**. Diblokir dengan HTTP 409 bila
     ada proses scrape lain yang masih berjalan.
+
+    Filter tanggal memakai tanggal mulai pengumuman paket (fallback tanggal
+    pembuatan) dan membutuhkan ``detail=true``.
     """
     setting = _get_or_create_setting(db)
     tahun = setting.tahun if tahun is None else tahun
@@ -110,11 +132,35 @@ def trigger_scrape(
     detail = setting.detail if detail is None else detail
     limit = setting.limit if limit is None else limit
     wilayah = setting.filter_wilayah if filter_wilayah is None else filter_wilayah
+    tanggal_awal = (
+        setting.tanggal_awal if tanggal_awal is None else tanggal_awal
+    )
+    tanggal_akhir = (
+        setting.tanggal_akhir if tanggal_akhir is None else tanggal_akhir
+    )
+
+    try:
+        tanggal_awal, tanggal_akhir = rentang_tanggal.validasi_rentang(
+            tanggal_awal, tanggal_akhir
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if (tanggal_awal is not None or tanggal_akhir is not None) and not detail:
+        raise HTTPException(
+            status_code=422,
+            detail="filter tanggal membutuhkan detail=true",
+        )
 
     if not SCRAPE_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Scrape sedang berjalan")
     try:
-        service = ScraperService(db, filter_wilayah=wilayah)
+        service = ScraperService(
+            db,
+            filter_wilayah=wilayah,
+            tanggal_awal=tanggal_awal,
+            tanggal_akhir=tanggal_akhir,
+        )
         return service.scrape(
             tahun=tahun, tender=tender, nontender=nontender, detail=detail, limit=limit
         )
@@ -156,13 +202,18 @@ def update_scrape_settings(
     Kirim ``{"mode": "auto", "cron": "0 */6 * * *"}`` untuk mengaktifkan
     scraping berkala, atau ``{"mode": "manual"}`` untuk mematikannya. Perubahan
     langsung diterapkan tanpa restart aplikasi.
+
+    Rentang tanggal dapat diatur lewat ``tanggal_awal``/``tanggal_akhir``
+    (YYYY-MM-DD, inklusif); kirim ``null`` untuk menghapus batas.
     """
     setting = _get_or_create_setting(db)
     data = payload.model_dump(exclude_unset=True)
 
-    # Null untuk field non-nullable diabaikan; limit boleh null (menghapus batas).
+    # Null untuk field non-nullable diabaikan; limit dan rentang tanggal boleh
+    # null (menghapus batas/rentang).
+    nullable = {"limit", "tanggal_awal", "tanggal_akhir"}
     for key, value in data.items():
-        if value is None and key != "limit":
+        if value is None and key not in nullable:
             continue
         setattr(setting, key, value)
 
@@ -170,6 +221,11 @@ def update_scrape_settings(
         build_trigger(setting.cron, setting.timezone)
         # Validasi sekaligus simpan bentuk baku (mis. "Jabar" -> "jawa barat").
         setting.filter_wilayah = wilayah_filter.kanonik(setting.filter_wilayah)
+        setting.tanggal_awal, setting.tanggal_akhir = (
+            rentang_tanggal.validasi_rentang(
+                setting.tanggal_awal, setting.tanggal_akhir
+            )
+        )
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc

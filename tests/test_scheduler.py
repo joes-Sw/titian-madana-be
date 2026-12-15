@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import date, datetime
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -14,7 +15,7 @@ from app.core.seed import seed_default_scrape_setting, seed_default_users
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import ScrapeSetting
+from app.models import ScrapeRun, ScrapeSetting
 from app.models.scrape_setting import SCRAPE_MODE_AUTO, SCRAPE_MODE_MANUAL
 from app.scheduler.jobs import JOB_ID, apply_setting, build_trigger
 
@@ -232,6 +233,114 @@ def test_settings_update_kabupaten_tidak_ada_di_jawa_ditolak(
     response = client.put(
         "/api/admin/scrape/settings",
         json={"filter_wilayah": "kabupaten banjar"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 422
+
+
+def test_settings_update_rentang_tanggal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"tanggal_awal": "2026-11-10", "tanggal_akhir": "2026-12-25"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tanggal_awal"] == "2026-11-10"
+    assert body["tanggal_akhir"] == "2026-12-25"
+
+    # GET juga menampilkan nilai yang tersimpan.
+    response = client.get(
+        "/api/admin/scrape/settings", headers=_auth(token)
+    )
+    assert response.status_code == 200
+    assert response.json()["tanggal_awal"] == "2026-11-10"
+    assert response.json()["tanggal_akhir"] == "2026-12-25"
+
+
+def test_settings_rentang_tanggal_terbalik_ditolak(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"tanggal_awal": "2026-12-25", "tanggal_akhir": "2026-11-10"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 422
+
+
+def test_settings_hapus_rentang_tanggal_dengan_null(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    client.put(
+        "/api/admin/scrape/settings",
+        json={"tanggal_awal": "2026-11-10", "tanggal_akhir": "2026-12-25"},
+        headers=_auth(token),
+    )
+
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"tanggal_awal": None, "tanggal_akhir": None},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tanggal_awal"] is None
+    assert response.json()["tanggal_akhir"] is None
+
+
+def test_trigger_scrape_meneruskan_rentang_tanggal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeService:
+        def __init__(self, db, **kwargs) -> None:  # noqa: ANN001
+            captured.update(kwargs)
+            self.db = db
+
+        def scrape(self, **kwargs):  # noqa: ANN003, ANN201
+            run = ScrapeRun(
+                started_at=datetime.now(),
+                tahun=str(kwargs["tahun"]),
+                jenis_paket="tender",
+                status="success",
+            )
+            self.db.add(run)
+            self.db.commit()
+            self.db.refresh(run)
+            return run
+
+    monkeypatch.setattr("app.api.routes.admin.ScraperService", FakeService)
+    token = _token(client, "superadmin", "Superadmin#123")
+
+    response = client.post(
+        "/api/admin/scrape"
+        "?tanggal_awal=2026-11-10&tanggal_akhir=2026-12-25",
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured["tanggal_awal"] == date(2026, 11, 10)
+    assert captured["tanggal_akhir"] == date(2026, 12, 25)
+
+
+def test_trigger_scrape_tanggal_butuh_detail(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.post(
+        "/api/admin/scrape"
+        "?tanggal_awal=2026-11-10&tanggal_akhir=2026-12-25&detail=false",
         headers=_auth(token),
     )
     assert response.status_code == 422

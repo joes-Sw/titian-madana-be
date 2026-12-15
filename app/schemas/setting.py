@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +34,22 @@ class ScrapeSettingOut(BaseModel):
             "Kosong = semua wilayah."
         ),
         examples=["jawa", "jawa barat", "kota bandung"],
+    )
+    tanggal_awal: date | None = Field(
+        default=None,
+        description=(
+            "Tanggal awal paket (YYYY-MM-DD), inklusif. Dasar: tanggal mulai "
+            "pengumuman; bila tidak ada, tanggal pembuatan. `null` = tanpa batas."
+        ),
+        examples=["2026-11-10"],
+    )
+    tanggal_akhir: date | None = Field(
+        default=None,
+        description=(
+            "Tanggal akhir paket (YYYY-MM-DD), inklusif. Dasar: tanggal mulai "
+            "pengumuman; bila tidak ada, tanggal pembuatan. `null` = tanpa batas."
+        ),
+        examples=["2026-12-25"],
     )
     updated_at: datetime | None = None
     updated_by: str | None = Field(
@@ -79,4 +95,20 @@ class ScrapeSettingUpdate(BaseModel):
             "Kosong = semua wilayah; nilai di luar Jawa ditolak."
         ),
         examples=["jawa", "jawa timur", "kabupaten bandung"],
+    )
+    tanggal_awal: date | None = Field(
+        default=None,
+        description=(
+            "Tanggal awal paket (YYYY-MM-DD), inklusif. Kirim `null` untuk "
+            "menghapus batas awal."
+        ),
+        examples=["2026-11-10"],
+    )
+    tanggal_akhir: date | None = Field(
+        default=None,
+        description=(
+            "Tanggal akhir paket (YYYY-MM-DD), inklusif. Kirim `null` untuk "
+            "menghapus batas akhir."
+        ),
+        examples=["2026-12-25"],
     )

@@ -136,7 +136,15 @@ class SpseClient:
             for row in rows:
                 total += 1
                 yield row
-            if len(rows) < size:
-                break
-            start += size
+            # Server dapat membatasi jumlah baris per halaman lebih kecil dari
+            # ``size``; majukan sebesar baris yang benar-benar diterima supaya
+            # tidak ada data yang terlewat.
+            start += len(rows)
+            records_total = payload.get("recordsTotal")
+            if records_total is not None:
+                try:
+                    if start >= int(records_total):
+                        break
+                except (TypeError, ValueError):
+                    pass
         logger.info(f"list {dt_path}?tahun={tahun}: {total} rows")
