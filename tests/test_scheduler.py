@@ -146,6 +146,9 @@ def test_settings_default_is_manual(client: TestClient) -> None:
     body = response.json()
     assert body["mode"] == "manual"
     assert body["next_run_at"] is None
+    assert body["cron_human"] == (
+        "Setiap 6 jam (00:00, 06:00, 12:00, 18:00 WIB)"
+    )
 
 
 def test_settings_update_forbidden_for_marketing(client: TestClient) -> None:
@@ -187,6 +190,114 @@ def test_settings_update_invalid_cron_rejected(
         headers=_auth(token),
     )
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("payload", "cron", "cron_human"),
+    [
+        (
+            {"frekuensi": "jam", "setiap": 6},
+            "0 */6 * * *",
+            "Setiap 6 jam (00:00, 06:00, 12:00, 18:00 WIB)",
+        ),
+        (
+            {"frekuensi": "menit", "setiap": 30},
+            "*/30 * * * *",
+            "Setiap 30 menit",
+        ),
+        (
+            {"frekuensi": "harian", "jam": "01:00"},
+            "0 1 * * *",
+            "Setiap hari pukul 01:00 WIB",
+        ),
+        (
+            {"frekuensi": "mingguan", "hari": "senin-jumat", "jam": "09:30"},
+            "30 9 * * 1-5",
+            "Setiap Senin–Jumat pukul 09:30 WIB",
+        ),
+        (
+            {"frekuensi": "bulanan", "tanggal": 1, "jam": "00:00"},
+            "0 0 1 * *",
+            "Setiap tanggal 1 pukul 00:00 WIB",
+        ),
+    ],
+)
+def test_settings_jadwal_ramah_pengguna_mengaktifkan_auto(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, object],
+    cron: str,
+    cron_human: str,
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+
+    response = client.put(
+        "/api/admin/scrape/settings", json=payload, headers=_auth(token)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "auto"
+    assert body["cron"] == cron
+    assert body["cron_human"] == cron_human
+
+
+def test_settings_jadwal_kustom_tetap_dukung_cron_mentah(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"frekuensi": "kustom", "cron": "15 7 * * 0"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["cron"] == "15 7 * * 0"
+    assert body["cron_human"] == "Setiap Minggu pukul 07:15 WIB"
+
+
+def test_settings_jadwal_mode_eksplisit_dihormati(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"frekuensi": "harian", "jam": "01:00", "mode": "manual"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mode"] == "manual"
+    assert body["cron"] == "0 1 * * *"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"setiap": 6},
+        {"jam": "01:00"},
+        {"frekuensi": "harian"},
+        {"frekuensi": "mingguan", "jam": "09:00"},
+        {"frekuensi": "jam", "setiap": 0},
+        {"frekuensi": "kustom"},
+        {"frekuensi": "tahunan"},
+    ],
+)
+def test_settings_jadwal_tidak_valid_ditolak(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, object],
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings", json=payload, headers=_auth(token)
+    )
+    assert response.status_code == 422, response.text
 
 
 def test_settings_update_unknown_wilayah_rejected(

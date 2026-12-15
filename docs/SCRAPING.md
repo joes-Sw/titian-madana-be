@@ -7,7 +7,7 @@ Dokumen ini menjelaskan cara mengatur scraping otomatis (berkala) dan manual.
 | Mode | Perilaku |
 |---|---|
 | `manual` (**default**) | Tidak ada scraping otomatis. Scrape hanya berjalan saat dipicu lewat `POST /api/admin/scrape`. |
-| `auto` | Scraper dijalankan berkala mengikuti ekspresi **cron** (5 field) dengan zona waktu yang ditentukan. |
+| `auto` | Scraper dijalankan berkala mengikuti jadwal yang dipilih (cron 5 field) dengan zona waktu yang ditentukan. |
 
 Pengaturan disimpan di tabel `scrape_settings` sehingga **bertahan setelah
 restart**. Perubahan lewat API langsung diterapkan tanpa restart.
@@ -41,6 +41,8 @@ restart**. Perubahan lewat API langsung diterapkan tanpa restart.
 
 - `mode` : `manual` | `auto`
 - `cron` : ekspresi cron 5 field `menit jam hari bulan hari_minggu`
+- `cron_human` : **(hanya baca)** penjelasan jadwal dalam bahasa Indonesia,
+  mis. `Setiap 6 jam (00:00, 06:00, 12:00, 18:00 WIB)`
 - `timezone` : zona waktu, default `Asia/Jakarta`
 - `tahun` : tahun anggaran yang di-scrape
 - `tender` / `nontender` : jenis paket yang diambil
@@ -56,6 +58,58 @@ restart**. Perubahan lewat API langsung diterapkan tanpa restart.
   **tanggal mulai pengumuman** paket; bila tidak tersedia, dipakai
   **tanggal pembuatan**. Nilai `tanggal_akhir` yang lebih awal daripada
   `tanggal_awal` ditolak `HTTP 422`.
+
+### Jadwal ramah pengguna (tanpa menulis cron)
+
+Cukup pilih `frekuensi` dan isi field pendukungnya. API membuat `cron`
+otomatis, menyalakan `mode=auto`, dan mengembalikan `cron_human` sebagai
+konfirmasi. Bila `mode` ditulis eksplisit, nilai itu yang dipakai.
+
+| Kebutuhan | Body `PUT /api/admin/scrape/settings` | `cron` yang dibuat |
+|---|---|---|
+| Setiap 30 menit | `{"frekuensi": "menit", "setiap": 30}` | `*/30 * * * *` |
+| Setiap 6 jam | `{"frekuensi": "jam", "setiap": 6}` | `0 */6 * * *` |
+| Setiap hari pukul 01.00 | `{"frekuensi": "harian", "jam": "01:00"}` | `0 1 * * *` |
+| Setiap Senin–Jumat pukul 09.00 | `{"frekuensi": "mingguan", "hari": "senin-jumat", "jam": "09:00"}` | `30 9 * * 1-5` |
+| Tanggal 1 setiap bulan pukul 00.00 | `{"frekuensi": "bulanan", "tanggal": 1, "jam": "00:00"}` | `0 0 1 * *` |
+| Cron sendiri | `{"frekuensi": "kustom", "cron": "15 7 * * 0"}` | `15 7 * * 0` |
+
+Field pendukung:
+
+- `frekuensi` : `menit`, `jam`, `harian`, `mingguan`, `bulanan`, atau `kustom`
+- `setiap` : interval untuk `menit` (1-59) dan `jam` (1-23)
+- `jam` : `HH:MM` (24 jam) untuk `harian`, `mingguan`, `bulanan`
+- `hari` : `senin`..`minggu`, rentang (`senin-jumat`), atau angka 0-6
+  (0 = Minggu) untuk `mingguan`
+- `tanggal` : tanggal dalam bulan (1-31) untuk `bulanan`
+
+Contoh lengkap — scraping otomatis tiap hari pukul 01.00 WIB hanya Pulau Jawa:
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"frekuensi": "harian", "jam": "01:00", "filter_wilayah": "jawa"}'
+```
+
+Respons memuat konfirmasi yang mudah dibaca:
+
+```json
+{
+  "mode": "auto",
+  "cron": "0 1 * * *",
+  "cron_human": "Setiap hari pukul 01:00 WIB",
+  "next_run_at": "2026-12-16T01:00:00+07:00",
+  "scheduler_running": true
+}
+```
+
+Bila field pendukung dikirim tanpa `frekuensi`, atau kombinasinya tidak
+lengkap (mis. `harian` tanpa `jam`), API membalas `HTTP 422` dengan pesan
+yang menjelaskan field yang kurang.
+
+Cara lama tetap didukung: kirim `cron` langsung seperti contoh-contoh di
+bawah.
 
 ### Filter rentang tanggal
 
@@ -130,7 +184,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
 curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"mode": "auto", "cron": "*/30 * * * *"}'
+  -d '{"frekuensi": "menit", "setiap": 30}'
 ```
 
 ### Scraping otomatis hanya Pulau Jawa, tiap hari pukul 01.00 WIB
@@ -139,7 +193,7 @@ curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
 curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"mode": "auto", "cron": "0 1 * * *", "filter_wilayah": "jawa"}'
+  -d '{"frekuensi": "harian", "jam": "01:00", "filter_wilayah": "jawa"}'
 ```
 
 ### Scraping otomatis hanya satu provinsi (mis. Jawa Barat)
@@ -148,7 +202,16 @@ curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
 curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"mode": "auto", "cron": "0 1 * * *", "filter_wilayah": "jawa barat"}'
+  -d '{"frekuensi": "harian", "jam": "01:00", "filter_wilayah": "jawa barat"}'
+```
+
+### Cara lanjutan: cron sendiri
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"frekuensi": "kustom", "cron": "0 */6 * * *"}'
 ```
 
 ### Scraping manual hanya satu kabupaten/kota
@@ -191,10 +254,14 @@ curl -X POST "http://127.0.0.1:8000/api/admin/scrape?tahun=2026&limit=10" \
 ## Catatan
 
 - **Default = manual**: aplikasi tidak melakukan scraping otomatis sampai
-  `mode` diubah menjadi `auto`.
+  `mode` diubah menjadi `auto`. Mengirim `frekuensi` (cara mudah) otomatis
+  menyalakan `mode=auto`; kirim `"mode": "manual"` bila hanya ingin menyimpan
+  jadwal tanpa menjalankannya.
 - Saklar utama `SCHEDULER_ENABLED` (env) dapat mematikan auto-scrape
   sepenuhnya; scraping manual tetap berjalan.
 - Cron divalidasi saat disimpan; ekspresi tidak valid ditolak `HTTP 422`.
+- `cron_human` pada respons `GET/PUT` adalah penjelasan jadwal dalam bahasa
+  Indonesia, berguna untuk ditampilkan langsung di UI.
 - Filter wilayah dan rentang tanggal hanya memengaruhi **hasil scrape baru**;
   data di luar filter yang sudah tersimpan tidak ikut terhapus.
 - Nilai `tanggal_awal`/`tanggal_akhir` yang tersimpan juga dipakai oleh

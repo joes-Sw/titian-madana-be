@@ -6,6 +6,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ScrapeMode = Literal["manual", "auto"]
+JadwalFrekuensi = Literal[
+    "menit", "jam", "harian", "mingguan", "bulanan", "kustom"
+]
 
 
 class ScrapeSettingOut(BaseModel):
@@ -16,6 +19,14 @@ class ScrapeSettingOut(BaseModel):
     mode: ScrapeMode = Field(description="Mode scraping: `manual` atau `auto`.")
     cron: str = Field(
         description="Ekspresi cron 5-field untuk mode auto, mis. `0 */6 * * *`."
+    )
+    cron_human: str = Field(
+        default="",
+        description=(
+            "Penjelasan jadwal dalam bahasa Indonesia, mis. "
+            "`Setiap 6 jam (00:00, 06:00, 12:00, 18:00 WIB)`."
+        ),
+        examples=["Setiap 6 jam (00:00, 06:00, 12:00, 18:00 WIB)"],
     )
     timezone: str = Field(description="Zona waktu jadwal, mis. `Asia/Jakarta`.")
     tahun: int = Field(description="Tahun anggaran yang di-scrape.")
@@ -65,14 +76,70 @@ class ScrapeSettingOut(BaseModel):
 
 
 class ScrapeSettingUpdate(BaseModel):
-    """Body untuk ``PUT /api/admin/scrape/settings`` (semua field opsional)."""
+    """Body untuk ``PUT /api/admin/scrape/settings`` (semua field opsional).
 
+    Jadwal bisa diatur dengan cara mudah lewat ``frekuensi`` + field
+    pendukungnya; API akan membuat ekspresi ``cron`` otomatis. Pemakaian
+    lanjutan tetap bisa mengirim ``cron`` langsung (``frekuensi="kustom"``).
+    """
+
+    frekuensi: JadwalFrekuensi | None = Field(
+        default=None,
+        description=(
+            "Pilihan jadwal yang mudah dipahami: `menit`, `jam`, `harian`, "
+            "`mingguan`, `bulanan`, atau `kustom`. Bila diisi, API membuat "
+            "`cron` otomatis dan (kecuali `mode` ditulis eksplisit) "
+            "mengaktifkan `mode=auto`."
+        ),
+        examples=["jam", "harian", "mingguan"],
+    )
+    setiap: int | None = Field(
+        default=None,
+        ge=1,
+        le=59,
+        description=(
+            "Untuk `frekuensi=menit` (1-59) atau `jam` (1-23): interval "
+            "pengulangan. Contoh: `{\"frekuensi\": \"jam\", \"setiap\": 6}` "
+            "= setiap 6 jam."
+        ),
+        examples=[6, 30],
+    )
+    jam: str | None = Field(
+        default=None,
+        description=(
+            "Untuk `harian`, `mingguan`, `bulanan`: jam eksekusi `HH:MM` "
+            "(24 jam), mis. `01:00`."
+        ),
+        examples=["01:00", "09:30"],
+    )
+    hari: str | int | None = Field(
+        default=None,
+        description=(
+            "Untuk `mingguan`: nama hari (`senin`..`minggu`), rentang "
+            "(`senin-jumat`), atau angka 0-6 (0 = Minggu)."
+        ),
+        examples=["senin", "senin-jumat"],
+    )
+    tanggal: int | None = Field(
+        default=None,
+        ge=1,
+        le=31,
+        description=(
+            "Untuk `bulanan`: tanggal dalam bulan (1-31), mis. `1` untuk "
+            "tanggal 1 setiap bulan."
+        ),
+        examples=[1, 15],
+    )
     mode: ScrapeMode | None = Field(
         default=None, description="Ubah ke `auto` untuk mengaktifkan jadwal."
     )
     cron: str | None = Field(
         default=None,
-        description="Ekspresi cron 5-field, mis. `0 */6 * * *` atau `*/30 * * * *`.",
+        description=(
+            "Ekspresi cron 5-field untuk pemakaian lanjutan, mis. "
+            "`0 */6 * * *`. Untuk cara mudah, gunakan `frekuensi` + field "
+            "pendukungnya; `cron` manual dipakai bersama `frekuensi=\"kustom\"`."
+        ),
         examples=["0 */6 * * *"],
     )
     timezone: str | None = Field(
