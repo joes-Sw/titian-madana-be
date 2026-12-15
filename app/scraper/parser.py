@@ -249,23 +249,61 @@ def parse_detail(html: str) -> dict[str, Any]:
     }
 
 
-def parse_jadwal(html: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    soup = make_soup(html)
-    headers, rows = find_data_table(soup, ["tahap", "mulai", "sampai"])
-    tahapan: list[dict[str, Any]] = []
-    for cells in rows:
-        if len(cells) < 4:
-            continue
-        tahapan.append(
-            {
-                "no": cells[0],
-                "nama_tahap": cells[1],
-                "mulai": cells[2],
-                "sampai": cells[3],
-                "perubahan": cells[4] if len(cells) > 4 else None,
-            }
-        )
+def _cari_tahap(
+    tahapan: list[dict[str, Any]], *kata: str
+) -> dict[str, Any] | None:
+    """Cari tahap pertama yang namanya memuat semua kata kunci."""
+    for item in tahapan:
+        name = (item.get("nama_tahap") or "").lower()
+        if all(k in name for k in kata):
+            return item
+    return None
 
+
+def _isi_tanggal(
+    flat: dict[str, Any], item: dict[str, Any], awalan: str
+) -> None:
+    flat[f"tgl_mulai_{awalan}"] = parse_datetime(item.get("mulai"))
+    flat[f"tgl_selesai_{awalan}"] = parse_datetime(item.get("sampai"))
+
+
+def _lengkapi_nontender(
+    tahapan: list[dict[str, Any]], flat: dict[str, Any]
+) -> None:
+    """Petakan tahap nontender ke kolom tanggal pengumuman/sanggah.
+
+    Jadwal nontender (pengadaan langsung/penunjukan langsung) tidak punya
+    tahap "Pengumuman" maupun "Sanggah". Pemetaan yang dipakai:
+
+    - pengumuman = tahap **Upload Dokumen Penawaran** (tahap pertama yang
+      membuka penawaran), atau tahap pertama bila nama itu tidak ada;
+    - sanggah = tahap **Klarifikasi Teknis dan Negosiasi**, yaitu tahap
+      klarifikasi/negosiasi setelah evaluasi.
+
+    Bila jadwal ternyata punya tahap bernama pengumuman/sanggah, nilai itu
+    yang dipakai (tidak ditimpa).
+    """
+    if flat["tgl_mulai_pengumuman"] is None:
+        item = _cari_tahap(tahapan, "upload", "penawaran")
+        if item is None and tahapan:
+            item = tahapan[0]
+        if item is not None:
+            _isi_tanggal(flat, item, "pengumuman")
+
+    if flat["tgl_mulai_sanggah"] is None:
+        item = _cari_tahap(tahapan, "klarifikasi")
+        if item is not None:
+            _isi_tanggal(flat, item, "sanggah")
+
+
+def flat_from_tahapan(
+    tahapan: list[dict[str, Any]], jenis: str = "tender"
+) -> dict[str, Any]:
+    """Ambil tanggal ringkas (pengumuman & sanggah) dari daftar tahapan.
+
+    ``jenis="nontender"`` memakai pemetaan tahap terdekat karena jadwal
+    nontender tidak memiliki tahap pengumuman/sanggah.
+    """
     flat: dict[str, Any] = {
         "tgl_mulai_pengumuman": None,
         "tgl_selesai_pengumuman": None,
@@ -283,7 +321,32 @@ def parse_jadwal(html: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             flat["tgl_mulai_sanggah"] = parse_datetime(item["mulai"])
             flat["tgl_selesai_sanggah"] = parse_datetime(item["sampai"])
 
-    return tahapan, flat
+    if jenis == "nontender":
+        _lengkapi_nontender(tahapan, flat)
+
+    return flat
+
+
+def parse_jadwal(
+    html: str, jenis: str = "tender"
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    soup = make_soup(html)
+    headers, rows = find_data_table(soup, ["tahap", "mulai", "sampai"])
+    tahapan: list[dict[str, Any]] = []
+    for cells in rows:
+        if len(cells) < 4:
+            continue
+        tahapan.append(
+            {
+                "no": cells[0],
+                "nama_tahap": cells[1],
+                "mulai": cells[2],
+                "sampai": cells[3],
+                "perubahan": cells[4] if len(cells) > 4 else None,
+            }
+        )
+
+    return tahapan, flat_from_tahapan(tahapan, jenis)
 
 
 def _rows_to_dicts(

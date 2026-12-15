@@ -148,6 +148,34 @@ curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
   -d '{"tanggal_awal": null, "tanggal_akhir": null}'
 ```
 
+### Tanggal pengumuman & sanggah
+
+Kolom `tgl_mulai_pengumuman`, `tgl_selesai_pengumuman`, `tgl_mulai_sanggah`,
+dan `tgl_selesai_sanggah` diambil dari halaman `/jadwal` SPSE.
+
+| Jenis | `tgl_*_pengumuman` | `tgl_*_sanggah` |
+|---|---|---|
+| tender | tahap bernama **Pengumuman...** | tahap bernama **Masa Sanggah** |
+| nontender | tahap **Upload Dokumen Penawaran** (tahap pertama) | tahap **Klarifikasi Teknis dan Negosiasi** |
+
+Jadwal nontender (pengadaan langsung/penunjukan langsung) memang tidak punya
+tahap "Pengumuman" maupun "Sanggah", sehingga dipakai tahap terdekat di atas.
+Bila suatu saat jadwal nontender memuat tahap bernama pengumuman/sanggah,
+nilai tahap tersebut yang dipakai.
+
+Untuk melengkapi data lama yang tanggalnya masih kosong tanpa scrape ulang:
+
+```powershell
+# semua nontender yang tanggalnya belum lengkap
+.\.venv\Scripts\python.exe -m scripts.backfill_jadwal --jenis nontender
+
+# semua paket (tender + nontender), termasuk yang sudah terisi
+.\.venv\Scripts\python.exe -m scripts.backfill_jadwal --jenis semua --semua
+
+# paksa timpa tanggal lama (mis. jadwal berubah)
+.\.venv\Scripts\python.exe -m scripts.backfill_jadwal --jenis nontender --timpa
+```
+
 ### Tingkat filter wilayah
 
 Filter wilayah bisa dipilih bertingkat, tetapi tetap dibatasi ke **6 provinsi

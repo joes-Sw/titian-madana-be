@@ -120,6 +120,52 @@ def test_parse_jadwal_flatten():
     assert flat["tgl_selesai_sanggah"] == datetime(2025, 12, 30, 10, 0)
 
 
+JADWAL_NONTENDER_HTML = """
+<table>
+  <tr><th>No</th><th>Tahap</th><th>Mulai</th><th>Sampai</th><th>Perubahan</th></tr>
+  <tr><td>1</td><td>Upload Dokumen Penawaran</td><td>2 Mei 2026 18:00</td><td>3 Mei 2026 11:59</td><td>Tidak Ada</td></tr>
+  <tr><td>2</td><td>Pembukaan Dokumen Penawaran</td><td>3 Mei 2026 12:00</td><td>3 Mei 2026 12:05</td><td>Tidak Ada</td></tr>
+  <tr><td>3</td><td>Evaluasi Penawaran</td><td>3 Mei 2026 12:06</td><td>3 Mei 2026 14:59</td><td>Tidak Ada</td></tr>
+  <tr><td>4</td><td>Klarifikasi Teknis dan Negosiasi</td><td>3 Mei 2026 15:00</td><td>3 Mei 2026 23:59</td><td>Tidak Ada</td></tr>
+  <tr><td>5</td><td>Penandatanganan Kontrak</td><td>4 Mei 2026 00:00</td><td>11 Mei 2026 23:59</td><td>Tidak Ada</td></tr>
+</table>
+"""
+
+
+def test_parse_jadwal_nontender_memakai_tahap_terdekat():
+    tahapan, flat = parser.parse_jadwal(
+        JADWAL_NONTENDER_HTML, jenis="nontender"
+    )
+    assert len(tahapan) == 5
+    # Pengumuman = Upload Dokumen Penawaran.
+    assert flat["tgl_mulai_pengumuman"] == datetime(2026, 5, 2, 18, 0)
+    assert flat["tgl_selesai_pengumuman"] == datetime(2026, 5, 3, 11, 59)
+    # Sanggah = Klarifikasi Teknis dan Negosiasi.
+    assert flat["tgl_mulai_sanggah"] == datetime(2026, 5, 3, 15, 0)
+    assert flat["tgl_selesai_sanggah"] == datetime(2026, 5, 3, 23, 59)
+
+
+def test_parse_jadwal_tender_tanpa_tahap_pengumuman_tetap_kosong():
+    _, flat = parser.parse_jadwal(JADWAL_NONTENDER_HTML)
+    assert all(value is None for value in flat.values())
+
+
+def test_parse_jadwal_nontender_tidak_menimpa_tahap_pengumuman_sanggah():
+    html = """
+    <table>
+      <tr><th>No</th><th>Tahap</th><th>Mulai</th><th>Sampai</th><th>Perubahan</th></tr>
+      <tr><td>1</td><td>Pengumuman Prakualifikasi</td><td>1 April 2026 08:00</td><td>7 April 2026 16:00</td><td>Tidak Ada</td></tr>
+      <tr><td>2</td><td>Masa Sanggah</td><td>8 April 2026 08:00</td><td>10 April 2026 16:00</td><td>Tidak Ada</td></tr>
+      <tr><td>3</td><td>Klarifikasi Teknis dan Negosiasi</td><td>11 April 2026 09:00</td><td>11 April 2026 15:00</td><td>Tidak Ada</td></tr>
+    </table>
+    """
+    _, flat = parser.parse_jadwal(html, jenis="nontender")
+    assert flat["tgl_mulai_pengumuman"] == datetime(2026, 4, 1, 8, 0)
+    assert flat["tgl_selesai_pengumuman"] == datetime(2026, 4, 7, 16, 0)
+    assert flat["tgl_mulai_sanggah"] == datetime(2026, 4, 8, 8, 0)
+    assert flat["tgl_selesai_sanggah"] == datetime(2026, 4, 10, 16, 0)
+
+
 def test_parse_pemenang():
     rows = parser.parse_pemenang(PEMENANG_HTML)
     assert len(rows) == 1

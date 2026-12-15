@@ -147,7 +147,7 @@ class ScraperService:
         tender.url = f"{settings.base_url}{detail_path}"
 
         if jadwal_html:
-            tahapan, flat = parser.parse_jadwal(jadwal_html)
+            tahapan, flat = parser.parse_jadwal(jadwal_html, jenis)
             self._apply(tender, flat)
             tender.raw_jadwal = parser.dumps_tahapan(tahapan)
 
@@ -216,7 +216,7 @@ class ScraperService:
                 if ada_rentang:
                     jadwal_html = self.client.html(jadwal_fn(base["id"]), list_path)
                     _, flat = (
-                        parser.parse_jadwal(jadwal_html)
+                        parser.parse_jadwal(jadwal_html, jenis)
                         if jadwal_html
                         else ([], {})
                     )
