@@ -75,7 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--wilayah",
         default=None,
-        help='filter wilayah, mis. "jawa" (kosong = tanpa filter)',
+        help=(
+            'filter wilayah: "jawa", nama provinsi Jawa (mis. "jawa barat"), '
+            'atau kabupaten/kota (mis. "kota bandung"); kosong = tanpa filter'
+        ),
     )
     p.add_argument("--dry-run", action="store_true", help="jangan simpan ke database")
     return p
@@ -94,7 +97,9 @@ def main() -> None:
     if args.wilayah is not None:
         settings.filter_wilayah = args.wilayah
 
-    wilayah = (args.wilayah or settings.filter_wilayah or "").strip().lower()
+    wilayah = wilayah_filter.kanonik(
+        args.wilayah or settings.filter_wilayah or ""
+    )
 
     jenis_list = ["tender", "nontender"] if args.jenis == "semua" else [args.jenis]
     client = SpseClient(delay=args.delay)

@@ -201,6 +201,42 @@ def test_settings_update_unknown_wilayah_rejected(
     assert response.status_code == 422
 
 
+def test_settings_update_wilayah_detail_disimpan_kanonik(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"filter_wilayah": "Jabar"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["filter_wilayah"] == "jawa barat"
+
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"filter_wilayah": "Kota Bandung"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["filter_wilayah"] == "kota bandung"
+
+
+def test_settings_update_kabupaten_tidak_ada_di_jawa_ditolak(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.routes.admin.reload_schedule", lambda: None)
+    token = _token(client, "superadmin", "Superadmin#123")
+    response = client.put(
+        "/api/admin/scrape/settings",
+        json={"filter_wilayah": "kabupaten banjar"},
+        headers=_auth(token),
+    )
+    assert response.status_code == 422
+
+
 def test_settings_revert_to_manual(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

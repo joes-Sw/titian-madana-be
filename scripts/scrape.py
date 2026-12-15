@@ -23,7 +23,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--wilayah",
         default=None,
-        help='filter wilayah, mis. "jawa" (kosong = tanpa filter)',
+        help=(
+            'filter wilayah: "jawa", nama provinsi Jawa (mis. "jawa barat"), '
+            'atau kabupaten/kota (mis. "kota bandung"); kosong = tanpa filter'
+        ),
     )
     return parser
 

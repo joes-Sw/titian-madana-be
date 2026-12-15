@@ -88,7 +88,12 @@ def trigger_scrape(
     detail: bool | None = Query(default=None, description="Ambil halaman detail"),
     limit: int | None = Query(default=None, description="Batasi jumlah paket (uji coba)"),
     filter_wilayah: str | None = Query(
-        default=None, description="Filter wilayah, mis. jawa (default dari pengaturan)"
+        default=None,
+        description=(
+            "Filter wilayah: jawa, nama provinsi Jawa (mis. jawa barat), "
+            "atau kabupaten/kota Jawa (mis. kota bandung). "
+            "Default dari pengaturan user."
+        ),
     ),
 ) -> ScrapeRun:
     """Trigger scraping SPSE secara manual.
@@ -163,8 +168,8 @@ def update_scrape_settings(
 
     try:
         build_trigger(setting.cron, setting.timezone)
-        if setting.filter_wilayah:
-            wilayah_filter.cocok(None, setting.filter_wilayah)
+        # Validasi sekaligus simpan bentuk baku (mis. "Jabar" -> "jawa barat").
+        setting.filter_wilayah = wilayah_filter.kanonik(setting.filter_wilayah)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc

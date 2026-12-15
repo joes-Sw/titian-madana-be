@@ -26,7 +26,14 @@ class ScrapeSettingOut(BaseModel):
         default=None, description="Batas jumlah paket (null = tanpa batas)."
     )
     filter_wilayah: str = Field(
-        default="", description="Filter wilayah, mis. `jawa` (kosong = semua)."
+        default="",
+        description=(
+            "Filter wilayah: `jawa` (seluruh Pulau Jawa), nama provinsi "
+            "(mis. `jawa barat`, `jabar`, `diy`), atau nama kabupaten/kota "
+            "(mis. `bandung`, `kota bandung`, `kabupaten bandung`). "
+            "Kosong = semua wilayah."
+        ),
+        examples=["jawa", "jawa barat", "kota bandung"],
     )
     updated_at: datetime | None = None
     updated_by: str | None = Field(
@@ -65,5 +72,11 @@ class ScrapeSettingUpdate(BaseModel):
         description="Batas jumlah paket (kirim null untuk menghapus batas).",
     )
     filter_wilayah: str | None = Field(
-        default=None, description="Filter wilayah, mis. `jawa` (kosong = semua)."
+        default=None,
+        description=(
+            "Filter wilayah: `jawa`, nama provinsi di Jawa (mis. `jawa barat`), "
+            "atau kabupaten/kota di Jawa (mis. `kota bandung`). "
+            "Kosong = semua wilayah; nilai di luar Jawa ditolak."
+        ),
+        examples=["jawa", "jawa timur", "kabupaten bandung"],
     )
