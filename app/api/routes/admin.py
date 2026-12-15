@@ -14,8 +14,10 @@ from app.models import ScrapeRun, ScrapeSetting
 from app.models.scrape_setting import (
     DEFAULT_SCRAPE_CRON,
     DEFAULT_SCRAPE_TIMEZONE,
+    SCRAPE_MODE_AUTO,
     SCRAPE_MODE_MANUAL,
 )
+from app.scheduler import jadwal as jadwal_user
 from app.scheduler.jobs import (
     build_trigger,
     next_run_at,
@@ -56,6 +58,7 @@ def _serialize(setting: ScrapeSetting) -> ScrapeSettingOut:
     return ScrapeSettingOut(
         mode=setting.mode,
         cron=setting.cron,
+        cron_human=jadwal_user.jelaskan_cron(setting.cron, setting.timezone),
         timezone=setting.timezone,
         tahun=setting.tahun,
         tender=setting.tender,
@@ -199,15 +202,59 @@ def update_scrape_settings(
 ) -> ScrapeSettingOut:
     """Ubah pengaturan scraping lalu terapkan ulang jadwal.
 
-    Kirim ``{"mode": "auto", "cron": "0 */6 * * *"}`` untuk mengaktifkan
-    scraping berkala, atau ``{"mode": "manual"}`` untuk mematikannya. Perubahan
-    langsung diterapkan tanpa restart aplikasi.
+    **Cara mudah (disarankan):** pilih ``frekuensi`` lalu isi field
+    pendukungnya. API membuat ekspresi cron otomatis dan langsung
+    mengaktifkan ``mode=auto`` (kecuali ``mode`` ditulis eksplisit).
+
+    | Pilihan | Contoh body |
+    |---|---|
+    | Setiap 6 jam | ``{"frekuensi": "jam", "setiap": 6}`` |
+    | Setiap 30 menit | ``{"frekuensi": "menit", "setiap": 30}`` |
+    | Tiap hari 01:00 | ``{"frekuensi": "harian", "jam": "01:00"}`` |
+    | Tiap Senin-Jumat 09:00 | ``{"frekuensi": "mingguan", "hari": "senin-jumat", "jam": "09:00"}`` |
+    | Tanggal 1 tiap bulan 00:00 | ``{"frekuensi": "bulanan", "tanggal": 1, "jam": "00:00"}`` |
+
+    Cara lanjutan tetap tersedia: kirim ``cron`` langsung (atau
+    ``frekuensi="kustom"``). Matikan jadwal dengan ``{"mode": "manual"}``.
 
     Rentang tanggal dapat diatur lewat ``tanggal_awal``/``tanggal_akhir``
     (YYYY-MM-DD, inklusif); kirim ``null`` untuk menghapus batas.
     """
     setting = _get_or_create_setting(db)
     data = payload.model_dump(exclude_unset=True)
+
+    # Pilihan jadwal ramah pengguna -> ekspresi cron.
+    frekuensi = data.pop("frekuensi", None)
+    setiap = data.pop("setiap", None)
+    jam = data.pop("jam", None)
+    hari = data.pop("hari", None)
+    tanggal = data.pop("tanggal", None)
+
+    if frekuensi is None:
+        if any(nilai is not None for nilai in (setiap, jam, hari, tanggal)):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "isi juga 'frekuensi' (menit, jam, harian, mingguan, "
+                    "bulanan, atau kustom)"
+                ),
+            )
+    else:
+        try:
+            data["cron"] = jadwal_user.bangun_cron(
+                frekuensi=frekuensi,
+                setiap=setiap,
+                jam=jam,
+                hari=hari,
+                tanggal=tanggal,
+                cron=data.get("cron"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Memilih jadwal langsung mengaktifkan auto-scrape, kecuali user
+        # menulis mode secara eksplisit (mis. ingin menyimpan tanpa menjalankan).
+        if data.get("mode") is None:
+            data["mode"] = SCRAPE_MODE_AUTO
 
     # Null untuk field non-nullable diabaikan; limit dan rentang tanggal boleh
     # null (menghapus batas/rentang).
