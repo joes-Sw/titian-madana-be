@@ -29,10 +29,8 @@ class ScraperService:
         self.client = client or SpseClient()
         # Parameter eksplisit (dari pengaturan user) menang atas config global.
         value = settings.filter_wilayah if filter_wilayah is None else filter_wilayah
-        self.filter_wilayah = (value or "").strip().lower()
-        if self.filter_wilayah:
-            # validasi lebih awal supaya salah konfigurasi langsung ketahuan
-            wilayah_filter.cocok(None, self.filter_wilayah)
+        # Validasi + bentuk baku: "jawa", provinsi, atau kabupaten/kota Jawa.
+        self.filter_wilayah = wilayah_filter.kanonik(value)
 
     def _upsert_tender(self, data: dict[str, Any]) -> tuple[Tender, bool]:
         tender = self.db.get(Tender, data["id"])

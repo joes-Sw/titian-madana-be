@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     scrape_detail: bool = True
 
     # Filter wilayah hasil scraping. Kosong = tanpa filter.
-    # Nilai yang didukung: "jawa" (hanya paket berlokasi di Pulau Jawa).
+    # Nilai yang didukung: "jawa", nama provinsi Jawa (mis. "jawa barat"),
+    # atau nama kabupaten/kota Jawa (mis. "kota bandung").
     filter_wilayah: str = ""
 
     # Saklar utama scheduler. Bila False, auto-scrape tidak dijalankan walau

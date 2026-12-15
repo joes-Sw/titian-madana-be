@@ -44,7 +44,31 @@ restart**. Perubahan lewat API langsung diterapkan tanpa restart.
 - `tender` / `nontender` : jenis paket yang diambil
 - `detail` : ambil halaman detail tiap paket (diperlukan bila `filter_wilayah` diisi)
 - `limit` : batasi jumlah paket (`null` = tanpa batas)
-- `filter_wilayah` : `""` (semua) atau `jawa` (hanya Pulau Jawa)
+- `filter_wilayah` : `""` (semua), `jawa` (seluruh Pulau Jawa),
+  nama provinsi (mis. `jawa barat`, `jabar`, `diy`), atau nama kabupaten/kota
+  (mis. `bandung`, `kota bandung`, `kabupaten bandung`). Nilai di luar 6
+  provinsi Pulau Jawa ditolak `HTTP 422`.
+
+### Tingkat filter wilayah
+
+Filter wilayah bisa dipilih bertingkat, tetapi tetap dibatasi ke **6 provinsi
+Pulau Jawa**:
+
+| Nilai | Cakupan |
+|---|---|
+| `jawa` / `pulau jawa` | Seluruh Pulau Jawa (119 kabupaten/kota) |
+| `dki jakarta` / `jakarta` / `dki` | DKI Jakarta (6 kota/kab. administrasi) |
+| `jawa barat` / `jabar` | 27 kabupaten/kota |
+| `jawa tengah` / `jateng` | 35 kabupaten/kota |
+| `di yogyakarta` / `diy` / `jogja` | 5 kabupaten/kota |
+| `jawa timur` / `jatim` | 38 kabupaten/kota |
+| `banten` | 8 kabupaten/kota |
+| `bandung` | Kabupaten **dan** Kota Bandung |
+| `kota bandung` | Hanya Kota Bandung |
+| `kabupaten bandung` | Hanya Kabupaten Bandung |
+
+Nama wilayah dicocokkan dari bagian akhir `Lokasi Pekerjaan` di halaman detail
+SPSE, yaitu teks sebelum penanda `(Kota)` / `(Kab.)`.
 
 ## Contoh perintah
 
@@ -71,6 +95,22 @@ curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"mode": "auto", "cron": "0 1 * * *", "filter_wilayah": "jawa"}'
+```
+
+### Scraping otomatis hanya satu provinsi (mis. Jawa Barat)
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/admin/scrape/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"mode": "auto", "cron": "0 1 * * *", "filter_wilayah": "jawa barat"}'
+```
+
+### Scraping manual hanya satu kabupaten/kota
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/admin/scrape?filter_wilayah=kota%20bandung" \
+  -H "Authorization: Bearer <TOKEN>"
 ```
 
 ### Kembali ke mode manual
